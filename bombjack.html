@@ -138,7 +138,9 @@ const G = {
   msg: '', msgT: 0, shake: 0,
   initSlot: 0, initFilled: false,
   // Title-screen real-face bouncers (cockroach + gorilla)
-  roachFrames: [], gorillaFrames: [], faceFrame: 0, faceClock: 0,
+  roachFrames: [], gorillaFrames: [], vultureFrames: [], martingFrames: [],
+  faceFrame: 0, faceClock: 0,
+  headA: null, headB: null, deathHead: null, // MARTING death reveal (50/50 pick)
   bouncers: null, // [{x, y, dir, speed}, ...] roach + gorilla
   // Boss: Jotito (roach, screen 0) / Sobesinho (gorilla, screen 1)
   boss: null, // {kind,name,frames,x,y,dx,dy,hp,maxHp,spawnT,poofT,spawnCd}
@@ -164,6 +166,7 @@ function setScreen(idx) {
   G.steerX = 0; G.steerY = 0; G.jumpHeld = false; G.jumpQueued = 0; G.jumpQueueT = 0; G.glide = false;
   G.initSlot = 0; G.initFilled = false;
   G.bossPoofs = [];
+  G.deathHead = null;
   spawnBoss();
 }
 function addPop(x, y, txt, col) { G.pops.push({ x, y, txt, col: col || '#fff', t: 45 }); }
@@ -186,12 +189,30 @@ function addScore(n) {
 const BOSS_DEFS = [
   { key: 0, kind: 'roach',   name: 'JOTITO',     hits: 10 },
   { key: 1, kind: 'gorilla', name: 'SOBESINHO',  hits: 10 },
+  { key: 2, kind: 'vulture', name: 'GAL',        hits: 10 },
+  { key: 3, kind: 'marting', name: 'MARTING',    hits: 10 },
 ];
-function bossFrames(kind) { return kind === 'roach' ? G.roachFrames : G.gorillaFrames; }
+// Every monster moves 15% slower than the original tuning.
+const MONSTER_SLOW = 0.85;
+function bossFrames(kind) {
+  return kind === 'roach' ? G.roachFrames
+       : kind === 'gorilla' ? G.gorillaFrames
+       : kind === 'vulture' ? G.vultureFrames
+       : G.martingFrames;
+}
+// enemy/mini silhouette draw sizes per kind (aspect must match the frames)
+function enemyDrawSize(type) {
+  return type === 'roach' ? [14, 28]
+       : type === 'gorilla' ? [16, 24]
+       : type === 'vulture' ? [16, 16]
+       : [16, 18]; // marting (frame aspect 134:150)
+}
 function bossDrawSize(kind) {
   // Title sizes: roach 36x74, gorilla 54x66. Jotito = 65% of title.
-  // Sobesinho = full title size.
+  // Sobesinho = full title size. Vulture = square body; Marting = 134:150 frames.
   if (kind === 'roach')   return [Math.round(36 * 0.65), Math.round(74 * 0.65)]; // 23x48
+  if (kind === 'vulture') return [56, 56];
+  if (kind === 'marting') return [50, 56];
   return [54, 66];
 }
 // ---- Pixel-silhouette collision: bounce = real (or about-to) overlap of two
@@ -220,13 +241,12 @@ function silhouetteMask(img) {
 function silhouetteHit(e, b) {
   const isBoss = !!b;
   const kind = isBoss ? b.kind : e.type;
-  const frames = kind === 'roach' ? G.roachFrames : G.gorillaFrames;
+  const frames = bossFrames(kind);
   const img = frames[G.faceFrame];
   const mask = img ? (img._silMask || (img._silMask = silhouetteMask(img))) : null;
   if (!mask) return false;
   const ex = isBoss ? b.x : e.x, ey = isBoss ? b.y : e.y;
-  const ew = isBoss ? b.bw : (kind === 'roach' ? 14 : 16);
-  const eh = isBoss ? b.bh : (kind === 'roach' ? 28 : 24);
+  const [ew, eh] = isBoss ? [b.bw, b.bh] : enemyDrawSize(kind);
   // destination rect for the monster silhouette
   const dx0 = Math.round(ex - ew / 2), dy0 = Math.round(ey - eh / 2);
   const sx0 = Math.max(0, Math.round((P.x - dx0) * mask.w / ew) - SIL_MARGIN);
@@ -308,7 +328,7 @@ function spawnBoss() {
   G.boss = {
     kind: def.kind, name: def.name, frames: frames,
     x, y, bw: dw, bh: dh,
-    dir, speed: 1.0,
+    dir, speed: 1.0 * MONSTER_SLOW,
     hp: def.hits, maxHp: def.hits,
     spawnCd: 90,        // frames until first mini-replica spawns
     poofT: 0,           // >0 while playing death poof
@@ -329,14 +349,14 @@ function surfaceAtX(x) {
 }
 function spawnMiniBoss(b) {
   if (G.enemies.length >= 7) return;
-  const type = b.kind; // 'roach' | 'gorilla'
+  const type = b.kind; // any boss kind: roach | gorilla | vulture | marting
   // spawn in FRONT of the boss — just below and slightly to the side so it is
   // clearly visible (not hidden behind the boss sprite) and drops to a surface
   const x = Math.max(10, Math.min(CFG.W - 10, b.x + (Math.random() < 0.5 ? -1 : 1) * (b.bw * 0.3)));
   const surfY = surfaceAtX(x);
   const e = {
     type, t: 0, dir: Math.random() < 0.5 ? 1 : -1,
-    frozen: false, coin: false, speed: (0.4 + Math.random() * 0.2) * SPEED_SCALE,
+    frozen: false, coin: false, speed: (0.4 + Math.random() * 0.2) * SPEED_SCALE * MONSTER_SLOW,
     phase: Math.random() * 6.28, jumpCd: 600,
     mini: true, miniT: 0, dropping: true, hp: 3, hpCd: 0,
     x, y: b.y + b.bh * 0.45, // in front of (just below) the boss's center
@@ -423,6 +443,8 @@ function bossPoof(b) {
   // disappears.
   b.poofT = DEATH_SEQ;
   b._dead = true;
+  // MARTING death: 50/50 pick of the two heads, shown during the death pause
+  if (b.kind === 'marting') G.deathHead = Math.random() < 0.5 ? G.headA : G.headB;
   G.bossDeathPause = DEATH_SEQ; // global pause for hero/minis/powerups/enemies
   const img = b.frames[G.faceFrame];
   if (img && img.complete) {
@@ -452,7 +474,10 @@ function bossPoof(b) {
 // hell.gif, muppet head centered on the boss position.
 function drawDeadBoss(g, b) {
   const mask = b._silMask;
-  const hell = G.hellImg;
+  // MARTING's lingering silhouette is filled with his chosen death head,
+  // not the hell muppet — the head "haunts" him as he vanishes.
+  const hell = (b.kind === 'marting' && G.deathHead && G.deathHead.complete)
+    ? G.deathHead : G.hellImg;
   if (!mask || !hell || !hell.complete) return;
   const dx = Math.round(b.x - b.bw / 2), dy = Math.round(b.y - b.bh / 2);
   // scale the gif to COVER the boss box, head (center of the gif) at the
@@ -490,6 +515,22 @@ function drawBoss() {
   const g = cx;
   if (b._dead) {
     drawDeadBoss(g, b);
+    // MARTING: the chosen head pops in centre-screen for the whole death pause
+    if (b.kind === 'marting' && G.deathHead && G.deathHead.complete) {
+      const t = DEATH_SEQ - b.poofT;        // frames since death (0..DEATH_SEQ)
+      const s = Math.min(1, t / 18);        // pop-in over ~0.3s
+      const w = Math.max(1, Math.round(92 * s)), h = w;
+      const x = (CFG.W - w) / 2, y = (CFG.H - h) / 2 - 6;
+      const iw = G.deathHead.naturalWidth, ih = G.deathHead.naturalHeight;
+      g.save();
+      g.imageSmoothingEnabled = true;
+      g.fillStyle = '#fff';
+      g.fillRect(x - 3, y - 3, w + 6, h + 6);
+      const sc = Math.max(w / iw, h / ih);  // cover-fit, centred crop
+      const sw = w / sc, sh = h / sc;
+      g.drawImage(G.deathHead, (iw - sw) / 2, (ih - sh) / 2, sw, sh, x, y, w, h);
+      g.restore();
+    }
     // keep the brief poof puffs on top
   } else {
   const img = b.frames[G.faceFrame];
@@ -639,11 +680,17 @@ function playerStep() {
     // lifts. This prevents "point up from any altitude and fly to the top".
     const mag = Math.hypot(IN.sx, IN.sy);
     let rising = false;
-    if (P.jumping && mag > 0.05 && IN.sy < 0) {
+    // HARD RULE: the rise continues ONLY while the hero is still moving UP
+    // (P.vy < 0). The instant the arc peaks and the fall begins (P.vy >= 0)
+    // the lift is gone for good — steering up then only slows the fall.
+    // P.jumping stays true for the whole arc, so without the P.vy < 0 gate a
+    // player pointing up mid-fall re-armed the rise every tick and climbed to
+    // the ceiling from any altitude.
+    if (P.jumping && P.vy < 0 && mag > 0.05 && IN.sy < 0) {
       const ang = Math.atan2(-IN.sy, IN.sx); // 0=right, PI/2=straight up, PI=left
       rising = (ang >= CFG.RISE_MIN_A && ang <= CFG.RISE_MAX_A);
     }
-    if (rising || G.stickT > 0) {
+    if ((rising || G.stickT > 0) && P.vy < 0) {
       P.vy = Math.max(P.vy - CFG.JUMP_RISE, -CFG.JUMP_MAX_UP);
       G.stickT = 10; // ~10-tick grace after leaving the up-zone
     } else {
@@ -903,7 +950,9 @@ function coinStep() {
 const ETYPES = ['owl', 'cat', 'ghost', 'slime'];
 // ground walkers vs platform hoverers (owl/ghost fly just above their platform);
 // mini-replicas are ground walkers too (they land on a surface and patrol it)
-const GROUND_TYPES = { cat: 1, slime: 1, roach: 1, gorilla: 1 };
+const GROUND_TYPES = { cat: 1, slime: 1, roach: 1, gorilla: 1, vulture: 1, marting: 1 };
+// hovers 17px above its surface instead of standing on it (same as roach/gorilla)
+const FLY_TYPES = { owl: 1, ghost: 1, roach: 1, gorilla: 1, vulture: 1, marting: 1 };
 function spawnEnemy(forceType) {
   if (G.enemies.length >= 6) return;
   let pool = ETYPES.slice(0, Math.min(2 + G.screenIdx, ETYPES.length));
@@ -911,7 +960,7 @@ function spawnEnemy(forceType) {
   // take half the spawn slots
   if (forceType === 'sacrifice') pool = pool.slice(1);
   const type = forceType && forceType !== 'sacrifice' ? forceType : pool[Math.floor(Math.random() * pool.length)];
-  const speed = (0.35 + G.screenIdx * 0.1 + Math.min(0.3, G.elapsed / 24000)) * SPEED_SCALE;
+  const speed = (0.35 + G.screenIdx * 0.1 + Math.min(0.3, G.elapsed / 24000)) * SPEED_SCALE * MONSTER_SLOW;
   const dir = Math.random() < 0.5 ? 1 : -1;
   const base = { type, t: 0, dir, frozen: false, coin: false, speed, phase: Math.random() * 6.28, jumpCd: 600, hp: 3, hpCd: 0 };
   let surfY, isGround = !!GROUND_TYPES[type];
@@ -946,7 +995,7 @@ function enemyBox(e) {
 function nextPlatformAbove(e) {
   // find the NEXT (closest) platform ABOVE e's current surface — only 1 level up
   // the platform must overlap in x with the enemy's current position
-  const flyOff = (e.type === 'owl' || e.type === 'ghost' || e.type === 'roach' || e.type === 'gorilla') ? 17 : 8;
+  const flyOff = FLY_TYPES[e.type] ? 17 : 8;
   const curTop = e.surf === 'ground' ? CFG.GROUND_Y : e.baseY + flyOff;
   let best = null;
   for (const pl of G.plat) {
@@ -960,7 +1009,7 @@ function nextPlatformAbove(e) {
   return best;
 }
 function stepEnemyWalk(e) {
-  const isFly = (e.type === 'owl' || e.type === 'ghost' || e.type === 'roach' || e.type === 'gorilla');
+  const isFly = !!FLY_TYPES[e.type];
   const hop = e.type === 'cat' ? 2 : 0;
 
   // ---- periodic jump-to-upper (~10s, 50% chance, 1 level only) ----
@@ -990,7 +1039,7 @@ function stepEnemyWalk(e) {
       e._jumpT = 0;
       e._jumpFromY = e.baseY;
       const hp = e._jumpTarget;
-      const jumpFlyOff = (e.type === 'owl' || e.type === 'ghost' || e.type === 'roach' || e.type === 'gorilla') ? 17 : 8;
+      const jumpFlyOff = FLY_TYPES[e.type] ? 17 : 8;
       e._jumpToY = hp.y - jumpFlyOff;
       e._jumpPlat = hp;
     }
@@ -1005,7 +1054,7 @@ function stepEnemyWalk(e) {
       e.surf = 'plat';
       const hp = e._jumpPlat;
       e.minX = hp.x + 6; e.maxX = hp.x + hp.w - 6;
-      const flyOff = (e.type === 'owl' || e.type === 'ghost' || e.type === 'roach' || e.type === 'gorilla') ? 17 : 8;
+      const flyOff = FLY_TYPES[e.type] ? 17 : 8;
       e.baseY = hp.y - flyOff;
       e.y = e.baseY;
       e.vy = 0;
@@ -1089,8 +1138,12 @@ function enemyStep() {
   if (G.st === ST.PLAY && G.freeze <= 0) {
     // After the boss dies, no new enemies spawn — only the minis already on
     // the screen remain (they patrol until killed).
+    // Screens 3-5 have NO boss (BOSS_DEFS has only 2 entries), and that used
+    // to mean ZERO enemies on them, because this block was gated on bossAlive
+    // alone. No boss defined = the standard pool patrols freely, on the same
+    // cadence and under the same 6-enemy cap as a boss screen.
     const bossAlive = G.boss && G.boss.poofT <= 0;
-    if (bossAlive) {
+    if (bossAlive || !G.boss) {
       G.spawnT--;
       if (G.spawnT <= 0) {
         // On boss screens: half the spawns are mini-replicas of the boss,
@@ -1114,7 +1167,7 @@ function enemyStep() {
     // SOLID — it lands on the first surface under it and stops.
     if (e.mini && e.dropping) {
       e.miniT++;
-      e.vy = Math.min(e.vy + 0.08 * SPEED_SCALE, 1.2 * SPEED_SCALE);
+      e.vy = Math.min(e.vy + 0.08 * SPEED_SCALE * MONSTER_SLOW, 1.2 * SPEED_SCALE * MONSTER_SLOW);
       e.y += e.vy;
       // find the highest surface BELOW the spawn position
       let surfY = CFG.GROUND_Y;
@@ -1122,7 +1175,7 @@ function enemyStep() {
         if (pl.y <= (e._dropFrom || 0)) continue; // must be below spawn
         if (e.x > pl.x && e.x < pl.x + pl.w && pl.y < surfY) surfY = pl.y;
       }
-      const flyOff = (e.type === 'owl' || e.type === 'ghost' || e.type === 'roach' || e.type === 'gorilla') ? 17 : 8;
+      const flyOff = FLY_TYPES[e.type] ? 17 : 8;
       if (e.y >= surfY - flyOff) {
         e.y = surfY - flyOff;
         e.baseY = surfY - flyOff;
@@ -1603,13 +1656,21 @@ function loadFaceFrames() {
   // Indexed assignment (not push) so a slow/late load can't misalign the array:
   // frame i always lands at [i], regardless of which PNGs finish first.
   G.roachFrames = new Array(FACE_N); G.gorillaFrames = new Array(FACE_N);
+  G.vultureFrames = new Array(FACE_N); G.martingFrames = new Array(FACE_N);
   for (let i = 0; i < FACE_N; i++) {
     const rn = i + 1, pad = String(rn).padStart(3, '0');
     const r = new Image(); r.onload = () => { G.roachFrames[i] = r; };
     r.src = 'assets/final_small/roach/f_' + pad + '.png';
     const gl = new Image(); gl.onload = () => { G.gorillaFrames[i] = gl; };
     gl.src = 'assets/final_small/gorilla/f_' + pad + '.png';
+    const vu = new Image(); vu.onload = () => { G.vultureFrames[i] = vu; };
+    vu.src = 'assets/final_small/vulture/f_' + pad + '.png';
+    const ma = new Image(); ma.onload = () => { G.martingFrames[i] = ma; };
+    ma.src = 'assets/final_small/marting/f_' + pad + '.png';
   }
+  // MARTING death reveal heads (picked 50/50 when he dies)
+  G.headA = new Image(); G.headA.src = 'assets/marting_heads/head_a.jpg';
+  G.headB = new Image(); G.headB.src = 'assets/marting_heads/head_b.jpg';
   // Two bouncers: cockroach (left face) + gorilla (right face).
   // Random non-overlapping start positions, not touching borders,
   // random 45deg diagonal direction each.
@@ -1646,7 +1707,7 @@ function spawnBouncers() {
     out.push({
       x: x, y: y,
       dir: i === 0 ? d0 : d1,
-      speed: 1.2,
+      speed: 1.2 * MONSTER_SLOW,
     });
   }
   return out;
@@ -1933,8 +1994,8 @@ function drawWorld() {
   }
   for (const e of G.enemies) {
     if (e.mini) {
-      const img = (e.type === 'roach' ? G.roachFrames : G.gorillaFrames)[G.faceFrame];
-      const mw = e.type === 'roach' ? 14 : 16, mh = e.type === 'roach' ? 28 : 24;
+      const img = bossFrames(e.type)[G.faceFrame];
+      const [mw, mh] = enemyDrawSize(e.type);
       if (e.coin) {
         // P froze it: body removed — only the head, centered in the yellow goo
         g.fillStyle = 'rgba(240,192,32,0.85)';
