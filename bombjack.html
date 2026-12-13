@@ -1044,7 +1044,7 @@ function stepEnemyWalk(e) {
       e._jumpPlat = hp;
     }
     e._jumpT++;
-    const total = 30; // 0.5s — slow enough to see clearly
+    const total = Math.round(30 / MONSTER_SLOW); // 35 frames ≈ 0.59s — enemy hop also 15% slower (hero jump untouched)
     const t = Math.min(1, e._jumpT / total);
     const ease = 1 - (1 - t) * (1 - t);
     // x stays fixed (strictly vertical)
