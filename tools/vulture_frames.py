@@ -71,7 +71,7 @@ def head_cutout(rgb, g):
     plus background-ring cleanup so no video-wall slivers ride along."""
     fw, fh, em, ey = g["fw"], g["fh"], g["em"], g["ey"]
     rx, ry = fw * 0.64, fh * 0.92
-    neck_d = fh * 0.75
+    neck_d = fh * 1.05  # longer neck so the skin column stays visible and moves with the head (old composite look)
     cx, cy = em, ey + fh * 0.05
     x0, x1 = int(cx - rx * 1.25), int(cx + rx * 1.25)
     y0, y1 = int(cy - ry * 1.25), int(g["chin"] + neck_d + ry * 0.15)
@@ -94,15 +94,15 @@ def head_cutout(rgb, g):
     cv2.ellipse(m, (int(lx), int(ly)), (int(rx), int(ry)), 0, 0, 360, 255, -1)
     m[yy0 > int(ly + ry * 0.78)] = 0      # trim ellipse bottom corners: shoulders/shirt, not head
     nt = int(g["chin"] - y0)
-    cv2.fillPoly(m, [np.array([[lx - fw * 0.42, nt], [lx + fw * 0.42, nt],
-                               [lx + fw * 0.52, nt + neck_d], [lx - fw * 0.52, nt + neck_d]], np.int32)], 255)
+    cv2.fillPoly(m, [np.array([[lx - fw * 0.46, nt], [lx + fw * 0.46, nt],
+                               [lx + fw * 0.56, nt + neck_d], [lx - fw * 0.56, nt + neck_d]], np.int32)], 255)
     valid = np.zeros((ch, cw), np.uint8)
     valid[sy0 - y0:sy1 - y0, sx0 - x0:sx1 - x0] = 1   # never show padded (black) frame edge
     m = cv2.GaussianBlur(m, (0, 0), max(2.0, fw * 0.012)) * valid
     fade = np.ones(ch, np.float32)                 # soft neck fade: no hard cut line on the body
     fr = min(1.0, (min(H, y1) - y0) / ch)          # frame bottom inside crop coords
     end_row = min(int(nt + neck_d), int(fr * ch))  # neck polygon bottom, clipped by frame
-    f0 = int(end_row * 0.78)
+    f0 = int(end_row * 0.88)  # keep the neck visible; fade only its last bit
     fade[f0:end_row] = np.linspace(1.0, 0.0, end_row - f0)
     fade[end_row:] = 0.0
     m = (m * fade[:, None]).astype(np.uint8)

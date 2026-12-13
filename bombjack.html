@@ -805,10 +805,11 @@ function spawnPowerup() {
   G.powerups.push({ x: 6 + Math.random() * (CFG.W - 12), y: 30 + Math.random() * 70, L, vx, vy, t: 0 });
 }
 function powerupStep() {
-  // NEW RULE: P (Mitsubishi) and S (Superman) spawn every 15 seconds, overriding the meter rule
+  // P (Mitsubishi) and S (Superman) spawn every 7.5 seconds — half of the old
+  // 15s cadence — overriding the meter rule
   if (G.pTimer == null) G.pTimer = 0;
   G.pTimer++;
-  if (G.pTimer >= 900) { // 900 frames = 15s @ 60fps
+  if (G.pTimer >= 450) { // 450 frames = 7.5s @ 60fps
     G.pTimer = 0;
     const dir = Math.floor(Math.random() * 4);
     const sp = 0.5 * SPEED_SCALE;
@@ -880,32 +881,18 @@ function fireballStep() {
     fb.x += fb.vx; fb.y += fb.vy;
     // expire off-screen or after 2s
     if (fb.t > 120 || fb.x < 0 || fb.x > CFG.W || fb.y < 0 || fb.y > CFG.H) fb.dead = true;
-    // hit enemies — fireballs hurt monsters: minis/regulars take real damage.
-    // Minis (roach/gorilla replicas) have HP (3 hits); regulars keep one-shot.
+    // hit enemies — fireballs hurt monsters: EVERY enemy, minis included,
+    // dies in one shot; only the on-screen bosses keep HP.
     for (const e of G.enemies) {
       if (e.dead || e.coin) continue;
       const eb = enemyBox(e);
       if (rectHit({ x: fb.x - 3, y: fb.y - 3, w: 6, h: 6 }, eb)) {
         fb.dead = true;
-        if (e.mini && e.hp != null) {
-          e.hp -= 1;
-          if (e.hp <= 0) {
-            e.dead = true;
-            const pts = 500 * G.mult;
-            addScore(pts);
-            addPop(e.x, e.y, '' + pts, '#ff4400');
-            haptic('light');
-          } else {
-            addPop(e.x, e.y, '' + e.hp, '#ff8040');
-            haptic('light');
-          }
-        } else {
-          e.dead = true;
-          const pts = 500 * G.mult;
-          addScore(pts);
-          addPop(e.x, e.y, '' + pts, '#ff4400');
-          haptic('light');
-        }
+        e.dead = true;
+        const pts = 500 * G.mult;
+        addScore(pts);
+        addPop(e.x, e.y, '' + pts, '#ff4400');
+        haptic('light');
         break;
       }
     }
@@ -1671,7 +1658,7 @@ function loadFaceFrames() {
   // MARTING death reveal heads (picked 50/50 when he dies)
   G.headA = new Image(); G.headA.src = 'assets/marting_heads/head_a.jpg';
   G.headB = new Image(); G.headB.src = 'assets/marting_heads/head_b.jpg';
-  // Two bouncers: cockroach (left face) + gorilla (right face).
+  // Two bouncers: a RANDOM pair of the 4 monsters (see TITLE_KINDS).
   // Random non-overlapping start positions, not touching borders,
   // random 45deg diagonal direction each.
   G.bouncers = spawnBouncers();
@@ -1689,14 +1676,27 @@ const BOUNCE_DIRS = [
   { dx: 1, dy: -1 }, // up-right (-45 deg)
   { dx: -1, dy: -1 } // up-left (-135 deg)
 ];
-const BOUNCE_W = [36, 54]; // draw widths: roach 36, gorilla 54 (35% bigger)
-const BOUNCE_H = [74, 66]; // draw heights: roach 74, gorilla 66 (54:66, body proportions kept)
+// Title-screen monster pair: 2 RANDOM distinct kinds out of the 4 bosses.
+const TITLE_KINDS = ['roach', 'gorilla', 'vulture', 'marting'];
+// Intro draw sizes per kind (roach/gorilla keep their classic title sizes).
+function titleDrawSize(kind) {
+  return kind === 'roach' ? [36, 74]
+       : kind === 'gorilla' ? [54, 66]
+       : kind === 'vulture' ? [56, 56]
+       : [50, 56]; // marting (frame aspect 134:150)
+}
 function spawnBouncers() {
   const m = 20; // border margin (half of widest sprite + slack)
   const top = 32; // ~1/8 of screen height
   const out = [];
   const d0 = Math.floor(Math.random() * 4);
   const d1 = d0 ^ 3; // opposite direction (flip both axis bits = 180 deg)
+  // Fisher-Yates pick of 2 distinct kinds out of the 4 monsters
+  const pool = TITLE_KINDS.slice();
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
   for (let i = 0; i < 2; i++) {
     let x, y, tries = 0;
     do {
@@ -1705,6 +1705,7 @@ function spawnBouncers() {
       tries++;
     } while (tries < 50 && out.some(o => Math.abs(o.x - x) < 40 && Math.abs(o.y - y) < 60));
     out.push({
+      kind: pool[i],
       x: x, y: y,
       dir: i === 0 ? d0 : d1,
       speed: 1.2 * MONSTER_SLOW,
@@ -1730,12 +1731,13 @@ function bouncerStep() {
   // Mutual collision: bounce ONLY when the two real silhouettes touch (or are
   // within SIL_MARGIN of touching) — NOT the bounding box. Both reverse 180°.
   const [a, b] = bs;
-  const aImg = G.roachFrames[G.faceFrame], bImg = G.gorillaFrames[G.faceFrame];
+  const aImg = bossFrames(a.kind)[G.faceFrame], bImg = bossFrames(b.kind)[G.faceFrame];
+  const [aw, ah] = titleDrawSize(a.kind), [bw, bh] = titleDrawSize(b.kind);
   if (aImg && aImg.complete && bImg && bImg.complete) {
     // cheap bounding-box pre-filter, then the true pixel test
-    if (Math.abs(a.x - b.x) < (BOUNCE_W[0] + BOUNCE_W[1]) / 2 + 4 &&
-        Math.abs(a.y - b.y) < (BOUNCE_H[0] + BOUNCE_H[1]) / 2 + 4 &&
-        monsterSilOverlap(aImg, bImg, BOUNCE_W[0], BOUNCE_H[0], BOUNCE_W[1], BOUNCE_H[1])) {
+    if (Math.abs(a.x - b.x) < (aw + bw) / 2 + 4 &&
+        Math.abs(a.y - b.y) < (ah + bh) / 2 + 4 &&
+        monsterSilOverlap(aImg, bImg, aw, ah, bw, bh)) {
       a.dir ^= 3; b.dir ^= 3; // flip both axis bits
       // Separate them so they don't re-collide next frame
       const push = a.x < b.x ? -3 : 3;
@@ -2390,13 +2392,12 @@ function drawTitleScreen() {
   g.textAlign = 'left';
   // --- real-face bouncers (roach + gorilla, animated at 10fps) ---
   if (G.bouncers) {
-    const rf = G.roachFrames[G.faceFrame], gf = G.gorillaFrames[G.faceFrame];
     g.imageSmoothingEnabled = false;
     for (let i = 0; i < G.bouncers.length; i++) {
       const b = G.bouncers[i];
-      const img = i === 0 ? rf : gf;
+      const img = bossFrames(b.kind)[G.faceFrame];
       if (img && img.complete) {
-        const bw = BOUNCE_W[i], bh = BOUNCE_H[i];
+        const [bw, bh] = titleDrawSize(b.kind);
         g.drawImage(img, Math.round(b.x - bw / 2), Math.round(b.y - bh / 2), bw, bh);
       }
     }
