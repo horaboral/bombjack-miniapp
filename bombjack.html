@@ -194,6 +194,10 @@ const BOSS_DEFS = [
 ];
 // Every monster moves 15% slower than the original tuning.
 const MONSTER_SLOW = 0.85;
+// Build tag: shown on the title screen so any client (incl. Telegram's
+// WebView, which caches per URL) can report which build it actually runs.
+const BJ_BUILD = 'v13';
+console.log('bombjack build', BJ_BUILD);
 function bossFrames(kind) {
   return kind === 'roach' ? G.roachFrames
        : kind === 'gorilla' ? G.gorillaFrames
@@ -2426,6 +2430,9 @@ function drawTitleScreen() {
   g.font = 'bold 7px monospace'; g.fillStyle = '#e0d0a0';
   g.fillText('HI-SCORE ' + String(G.hi).padStart(6, '0') + (G.initials ? ' ' + G.initials : ''), W / 2, 244);
   g.textAlign = 'left';
+  // build tag (top-left corner): mobile clients can see which build they run
+  g.fillStyle = '#907050'; g.font = '7px monospace';
+  g.fillText('BJ ' + BJ_BUILD, 4, 8);
   // --- real-face bouncers (roach + gorilla, animated at 10fps) ---
   if (G.bouncers) {
     g.imageSmoothingEnabled = false;
