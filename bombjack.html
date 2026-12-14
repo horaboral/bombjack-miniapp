@@ -267,6 +267,28 @@ function silhouetteHit(e, b) {
   }
   return overlap >= SIL_OVERLAP;
 }
+// Pixel-accurate world-point test against a monster silhouette at its drawn
+// size — hits land on the body, not on empty air inside the bounding box.
+function silPointHit(frames, cx, cy, w, h, wx, wy) {
+  const img = frames[G.faceFrame];
+  const mask = img ? (img._silMask || (img._silMask = silhouetteMask(img))) : null;
+  if (!mask) return true; // mask not ready yet: don't swallow the hit
+  const dx0 = Math.round(cx - w / 2), dy0 = Math.round(cy - h / 2);
+  const mx = Math.floor((wx - dx0) * mask.w / w);
+  const my = Math.floor((wy - dy0) * mask.h / h);
+  if (mx < 0 || my < 0 || mx >= mask.w || my >= mask.h) return false;
+  return mask.m[my * mask.w + mx] === 1;
+}
+// Fireball on enemy: box pre-filter + silhouette point tests (center + corners)
+function fireballOnEnemy(fb, e) {
+  if (fb.dead) return false;
+  const fr = bossFrames(e.type);
+  const [ew, eh] = enemyDrawSize(e.type);
+  return rectHit({ x: fb.x - 3, y: fb.y - 3, w: 6, h: 6 }, enemyBox(e)) &&
+    (silPointHit(fr, e.x, e.y, ew, eh, fb.x, fb.y) ||
+     silPointHit(fr, e.x, e.y, ew, eh, fb.x - 3, fb.y - 3) ||
+     silPointHit(fr, e.x, e.y, ew, eh, fb.x + 3, fb.y + 3));
+}
 // Monster-vs-monster silhouette overlap (title-screen bouncers). Each bouncer
 // draws a full face frame (roach/gorilla) at its own dest rect, so the true
 // body is the frame's alpha mask — NOT the bounding box. Returns true when the
@@ -885,8 +907,7 @@ function fireballStep() {
     // dies in one shot; only the on-screen bosses keep HP.
     for (const e of G.enemies) {
       if (e.dead || e.coin) continue;
-      const eb = enemyBox(e);
-      if (rectHit({ x: fb.x - 3, y: fb.y - 3, w: 6, h: 6 }, eb)) {
+      if (fireballOnEnemy(fb, e)) {
         fb.dead = true;
         e.dead = true;
         const pts = 500 * G.mult;
@@ -899,7 +920,8 @@ function fireballStep() {
     // boss hit (screens 1/2) — a fireball does 2 damage, dead at hp <= 0
     const b = G.boss;
     if (fb.dead === undefined && b && b.poofT <= 0 && b.hitCd <= 0 &&
-        rectHit({ x: fb.x - 3, y: fb.y - 3, w: 6, h: 6 }, bossBox(b))) {
+        rectHit({ x: fb.x - 3, y: fb.y - 3, w: 6, h: 6 }, bossBox(b)) &&
+        silPointHit(b.frames, b.x, b.y, b.bw, b.bh, fb.x, fb.y)) {
       fb.dead = true;
       b.hp -= 2; b.flashT = 12; b.hitCd = 45;
       G.shake = 4; haptic('medium');
@@ -1149,6 +1171,7 @@ function enemyStep() {
     }
   }
   for (const e of G.enemies) {
+    if (e.dead) continue; // killed earlier this frame (fireball): no ghost contact
     e.t++;
     // mini-replica: drops down from in front of the boss; platforms are
     // SOLID — it lands on the first surface under it and stops.
@@ -1177,11 +1200,12 @@ function enemyStep() {
         }
       }
       // check for player contact even while dropping (minis are lethal on impact)
-      // BOUNCE (not kill) when touching a mini's silhouette with the P-freeze
-      // powerup active; otherwise lethal as before.
+      // TRUE silhouette contact (alpha mask, not the bounding box). BOUNCE
+      // (not kill) with P-freeze on minis; otherwise lethal — except when the
+      // hero's fireball is landing on this monster in the same frame: then the
+      // monster loses and the hero survives.
       if (!P.dead && P.invuln <= 0 && !e.coin) {
-        const touch = (e.mini && G.freeze > 0) ? silhouetteHit(e) :
-          rectHit({ x: P.x + 1, y: P.y + 1, w: CFG.PLAYER_W - 2, h: CFG.PLAYER_H - 2 }, enemyBox(e));
+        const touch = silhouetteHit(e);
         if (touch) {
           if (G.touchKill > 0) {
             e.dead = true;
@@ -1190,6 +1214,13 @@ function enemyStep() {
             haptic('light');
           } else if (e.mini && G.freeze > 0) {
             bounceOffEnemy(e);
+          } else if (G.fireballs.some(fb => fireballOnEnemy(fb, e))) {
+            // same-frame trade: the hero's fireball is on this monster NOW —
+            // the monster loses, the hero lives
+            e.dead = true;
+            addScore(500 * G.mult);
+            addPop(e.x, e.y, '' + (500 * G.mult), '#ff4400');
+            haptic('light');
           } else {
             playerDie();
           }
@@ -1209,12 +1240,12 @@ function enemyStep() {
       continue;
     }
     stepEnemyWalk(e);
-    // touch — applies to minis too (they are lethal like regular enemies).
-    // BOUNCE (not kill) when touching a mini's silhouette with the P-freeze
-    // powerup active; otherwise lethal as before.
+    // touch — TRUE silhouette contact for every enemy type (minis included).
+    // BOUNCE (not kill) with P-freeze on minis; otherwise lethal — except when
+    // the hero's fireball is landing on this monster in the same frame: then
+    // the monster loses and the hero survives.
     if (!P.dead && P.invuln <= 0 && !e.coin) {
-      const touch = (e.mini && G.freeze > 0) ? silhouetteHit(e) :
-        rectHit({ x: P.x + 1, y: P.y + 1, w: CFG.PLAYER_W - 2, h: CFG.PLAYER_H - 2 }, enemyBox(e));
+      const touch = silhouetteHit(e);
       if (touch) {
         if (G.touchKill > 0) {
           e.dead = true;
@@ -1223,6 +1254,11 @@ function enemyStep() {
           haptic('light');
         } else if (e.mini && G.freeze > 0) {
           bounceOffEnemy(e);
+        } else if (G.fireballs.some(fb => fireballOnEnemy(fb, e))) {
+          e.dead = true;
+          addScore(500 * G.mult);
+          addPop(e.x, e.y, '' + (500 * G.mult), '#ff4400');
+          haptic('light');
         } else {
           playerDie();
         }
