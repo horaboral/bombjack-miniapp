@@ -196,7 +196,7 @@ const BOSS_DEFS = [
 const MONSTER_SLOW = 0.85;
 // Build tag: shown on the title screen so any client (incl. Telegram's
 // WebView, which caches per URL) can report which build it actually runs.
-const BJ_BUILD = 'v13';
+const BJ_BUILD = 'v14';
 console.log('bombjack build', BJ_BUILD);
 function bossFrames(kind) {
   return kind === 'roach' ? G.roachFrames
@@ -1760,13 +1760,16 @@ function bouncerStep() {
     const d = BOUNCE_DIRS[b.dir];
     b.x += d.dx * b.speed;
     b.y += d.dy * b.speed;
-    const m = 16; // margin
-    // Border rebound: mirror the axis that hit the wall.
-    // dir bits: bit0 = dx sign (0:+1, 1:-1), bit1 = dy sign (0:+1, 1:-1)
-    if (b.x < m) { b.x = m; b.dir = (b.dir & 2) | 0; }           // left wall -> dx=+1
-    else if (b.x > CFG.W - m) { b.x = CFG.W - m; b.dir = (b.dir & 2) | 1; } // right wall -> dx=-1
-    if (b.y < m) { b.y = m; b.dir = (b.dir & 1) | 0; }           // top -> dy=+1 (bounce down)
-    else if (b.y > CFG.H - m) { b.y = CFG.H - m; b.dir = (b.dir & 1) | 2; } // bottom -> dy=-1 (bounce up)
+    // Bounce on the VISIBLE canvas edge (letterbox-aware), at the sprite's own
+    // silhouette edge — not a fixed center margin: on tall phones the logical
+    // frame edge sits far inside the visible canvas, and a center-only margin
+    // read as an invisible box the monsters hit in mid-air.
+    const [bw, bh] = titleDrawSize(b.kind);
+    const visTop = -OY / SC, visBot = (VH - OY) / SC;
+    if (b.x < bw / 2) { b.x = bw / 2; b.dir = (b.dir & 2) | 0; }           // left wall -> dx=+1
+    else if (b.x > CFG.W - bw / 2) { b.x = CFG.W - bw / 2; b.dir = (b.dir & 2) | 1; } // right wall -> dx=-1
+    if (b.y < visTop + bh / 2) { b.y = visTop + bh / 2; b.dir = (b.dir & 1) | 0; }    // top -> dy=+1 (bounce down)
+    else if (b.y > visBot - bh / 2) { b.y = visBot - bh / 2; b.dir = (b.dir & 1) | 2; } // bottom -> dy=-1 (bounce up)
   }
   // Mutual collision: bounce ONLY when the two real silhouettes touch (or are
   // within SIL_MARGIN of touching) — NOT the bounding box. Both reverse 180°.
@@ -1806,6 +1809,12 @@ function drawBG(s, t) {
   g.fillRect(0, CFG.GROUND_Y, CFG.W, CFG.H - CFG.GROUND_Y);
   g.fillStyle = '#00000030';
   g.fillRect(0, CFG.GROUND_Y, CFG.W, 2);
+  // letterbox bands: extend sky above and ground below the logical frame to
+  // the visible canvas edge, so tall phones don't show a black void around a
+  // smaller invisible play box (the title bouncers bounce on these edges).
+  const visTop = -OY / SC, visBot = (VH - OY) / SC;
+  if (visTop < 0) { g.fillStyle = s.sky; g.fillRect(0, visTop, CFG.W, -visTop); }
+  if (visBot > CFG.H) { g.fillStyle = s.ground; g.fillRect(0, CFG.H, CFG.W, visBot - CFG.H); }
   // platforms
   g.fillStyle = s.plat;
   for (const p of G.plat) g.fillRect(p.x, p.y, p.w, 4);
